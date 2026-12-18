@@ -32,6 +32,7 @@ import { AdminDispatchTab } from "@/components/admin/admin-dispatch-tab";
 import { AdminRevenueStatsTab } from "@/components/admin/admin-revenue-stats-tab";
 import { AdminManualsTab } from "@/components/admin/admin-manuals-tab";
 import { AdminInventoryTab } from "@/components/admin/admin-inventory-tab";
+import { AdminProductUploadModal } from "@/components/admin/admin-product-upload-modal";
 import type {
   CatalogRequestRecord,
   CmsProduct,
@@ -58,6 +59,7 @@ import {
   KeyRound,
   Download,
   Upload,
+  PackagePlus,
   Loader2,
   ArrowRight,
   ShieldCheck,
@@ -163,6 +165,32 @@ export default function AdminPage() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [changingPw, setChangingPw] = useState(false);
+
+  // Unified Product Upload & Placement Modal
+  const [productUploadModal, setProductUploadModal] = useState<{
+    open: boolean;
+    product: CmsProduct | null;
+    defaultNew: boolean;
+    defaultCategoryId: string | null;
+  }>({
+    open: false,
+    product: null,
+    defaultNew: false,
+    defaultCategoryId: null,
+  });
+
+  const openUnifiedProductUpload = (options?: {
+    product?: CmsProduct | null;
+    defaultNew?: boolean;
+    defaultCategoryId?: string | null;
+  }) => {
+    setProductUploadModal({
+      open: true,
+      product: options?.product ?? null,
+      defaultNew: Boolean(options?.defaultNew),
+      defaultCategoryId: options?.defaultCategoryId ?? null,
+    });
+  };
 
   const loadOverview = useCallback(async () => {
     setLoadingData(true);
@@ -501,6 +529,17 @@ export default function AdminPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap justify-end">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => openUnifiedProductUpload()}
+              data-testid="button-admin-header-product-upload"
+              className="bg-[#FF7B00] hover:bg-[#e66f00] text-white font-bold h-8 text-xs shadow-sm"
+            >
+              <PackagePlus className="w-3.5 h-3.5 mr-1.5" />
+              제품 업로드
+            </Button>
+
             <a
               href="/"
               target="_blank"
@@ -817,6 +856,23 @@ export default function AdminPage() {
               {/* Quick Action Guide Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div
+                  onClick={() => openUnifiedProductUpload()}
+                  data-testid="card-dashboard-unified-product-upload"
+                  className="bg-orange-50/80 rounded-xl border-2 border-[#FF7B00]/50 p-6 hover:border-[#FF7B00] hover:shadow-md transition-all cursor-pointer flex items-center justify-between md:col-span-2"
+                >
+                  <div>
+                    <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
+                      <PackagePlus className="w-5 h-5 text-[#FF7B00]" />
+                      통합 제품 업로드 (부품인덱스 카테고리 위치 지정 + 신제품 동시 등록)
+                    </h3>
+                    <p className="text-xs text-gray-600 mt-1">
+                      제품 이미지·정보를 한 번만 업로드하면 선택한 부품인덱스 카테고리(슬라이딩·샤워부스·큐비클·유리파티션 등)에 자동 배치되고, 신제품으로 체크 시 신제품 페이지에도 즉시 올라갑니다.
+                    </p>
+                  </div>
+                  <ArrowRight className="w-5 h-5 text-[#FF7B00] shrink-0" />
+                </div>
+
+                <div
                   onClick={() => setActiveTab("recommendations")}
                   className="bg-amber-50/70 rounded-xl border border-amber-200 p-6 hover:border-[#FF7B00] hover:shadow-md transition-all cursor-pointer flex items-center justify-between md:col-span-2"
                 >
@@ -916,6 +972,9 @@ export default function AdminPage() {
               mediaList={data.media}
               onSaved={loadOverview}
               onMediaUploaded={handleMediaUploaded}
+              onOpenProductUpload={() =>
+                openUnifiedProductUpload({ defaultNew: true })
+              }
             />
           )}
 
@@ -924,9 +983,16 @@ export default function AdminPage() {
               partsSections={data.partsSections}
               sidebarFilters={data.sidebarFilters}
               products={data.products}
+              newProducts={data.newProducts}
               mediaList={data.media}
               onSaved={loadOverview}
               onMediaUploaded={handleMediaUploaded}
+              onOpenProductUpload={(product, defaultCategoryId) =>
+                openUnifiedProductUpload({
+                  product: product ?? null,
+                  defaultCategoryId: defaultCategoryId ?? null,
+                })
+              }
             />
           )}
 
@@ -988,6 +1054,22 @@ export default function AdminPage() {
       </div>
 
       {/* Password Change Modal */}
+      <AdminProductUploadModal
+        open={productUploadModal.open}
+        onOpenChange={(open) =>
+          setProductUploadModal((prev) => ({ ...prev, open }))
+        }
+        initialProduct={productUploadModal.product}
+        defaultPublishAsNewProduct={productUploadModal.defaultNew}
+        defaultSidebarCategoryId={productUploadModal.defaultCategoryId}
+        sidebarFilters={data.sidebarFilters}
+        partsSections={data.partsSections}
+        newProducts={data.newProducts}
+        mediaList={data.media}
+        onSaved={loadOverview}
+        onMediaUploaded={handleMediaUploaded}
+      />
+
       <Dialog open={pwModalOpen} onOpenChange={setPwModalOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>

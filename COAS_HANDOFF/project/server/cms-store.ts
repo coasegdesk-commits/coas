@@ -18,12 +18,15 @@ import type {
   MediaItem,
   NewProductItem,
   OrderRecord,
+  PartCardItem,
   PartsSection,
+  PublishProductPayload,
   SidebarFilterCategory,
   SiteDesignSettings,
   SubmissionStatus,
   ShippingStatus,
 } from "@shared/cms-types";
+import { getSectionIdForSidebarCategory } from "@shared/parts-category-map";
 import { normalizeOrderRecord, buildInitialSampleOrders } from "./order-analytics";
 
 const PROJECT_ROOT = fs.existsSync(path.join(process.cwd(), "attached_assets"))
@@ -273,10 +276,266 @@ class CmsStore {
     const before = this.state.products.length;
     this.state.products = this.state.products.filter((p) => p.id !== id);
     if (this.state.products.length !== before) {
+      const targetHref = `/product/${id}`;
+      this.state.sidebarFilters = this.state.sidebarFilters.map((cat) => ({
+        ...cat,
+        subItems: cat.subItems.filter((sub) => sub.href !== targetHref),
+      }));
+      this.state.partsSections = this.state.partsSections.map((sec) => ({
+        ...sec,
+        items: sec.items.filter((item) => item.productId !== id),
+      }));
+      this.state.newProducts = this.state.newProducts
+        .filter((np) => np.productId !== id)
+        .map((np, idx) => ({ ...np, order: idx }));
       this.persist();
       return true;
     }
     return false;
+  }
+
+  publishProductWithPlacement(payload: PublishProductPayload): {
+    product: CmsProduct;
+    partsSections: PartsSection[];
+    sidebarFilters: SidebarFilterCategory[];
+    newProducts: NewProductItem[];
+  } {
+    const raw = payload.product;
+    const productId = String(raw.id || "").trim();
+    const displayName = String(raw.name || "").trim() || String(raw.nameKo || "").trim() || productId;
+    const displayNameKo = String(raw.nameKo || "").trim() || displayName;
+
+    const targetSidebarCat = payload.sidebarCategoryId
+      ? this.state.sidebarFilters.find((f) => f.id === payload.sidebarCategoryId)
+      : undefined;
+
+    const categoryKo =
+      String(raw.categoryKo || "").trim() || targetSidebarCat?.title || "슬라이딩";
+    const category = String(raw.category || "").trim() || categoryKo;
+
+    const pageRaw = String(raw.pageNumber || "").trim();
+    const pageLabel = pageRaw
+      ? pageRaw.toLowerCase().endsWith("p")
+        ? pageRaw
+        : `${pageRaw} p`
+      : "";
+
+    const normalizedProduct: CmsProduct = {
+      ...raw,
+      id: productId,
+      name: displayName,
+      nameKo: displayNameKo,
+      category,
+      categoryKo,
+      sidebarCategoryId: payload.publishToPartsIndex
+        ? targetSidebarCat?.id || payload.sidebarCategoryId || null
+        : null,
+      detailImages: Array.isArray(raw.detailImages) ? raw.detailImages : [],
+      searchText:
+        raw.searchText ||
+        `${displayName} ${displayNameKo} ${category} ${categoryKo} ${targetSidebarCat?.title || ""} ${raw.specifications || ""}`.trim(),
+    };
+
+    // 1. Upsert master product
+    const existingProdIdx = this.state.products.findIndex((p) => p.id === productId);
+    if (existingProdIdx >= 0) {
+      this.state.products[existingProdIdx] = normalizedProduct;
+    } else {
+      this.state.products.unshift(normalizedProduct);
+    }
+
+    // 2. Sync Sidebar Filters (left green category menu on /parts-index)
+    const targetHref = `/product/${productId}`;
+    this.state.sidebarFilters = this.state.sidebarFilters.map((cat) => {
+      const isTarget = Boolean(
+        payload.publishToPartsIndex && targetSidebarCat && cat.id === targetSidebarCat.id,
+      );
+      if (isTarget) {
+        const existingIdx = cat.subItems.findIndex(
+          (sub) => sub.href === targetHref || sub.id === `sfi-${productId}`,
+        );
+        if (existingIdx >= 0) {
+          const nextSubItems = [...cat.subItems];
+          nextSubItems[existingIdx] = {
+            ...nextSubItems[existingIdx],
+            label: displayName,
+            href: targetHref,
+          };
+          return { ...cat, subItems: nextSubItems };
+        }
+        return {
+          ...cat,
+          subItems: [
+            ...cat.subItems,
+            {
+              id: `sfi-${productId}`,
+              label: displayName,
+              href: targetHref,
+            },
+          ],
+        };
+      }
+
+      // Remove from non-target categories if previously placed there
+      const filteredSubs = cat.subItems.filter(
+        (sub) => sub.href !== targetHref && sub.id !== `sfi-${productId}`,
+      );
+      return filteredSubs.length === cat.subItems.length
+        ? cat
+        : { ...cat, subItems: filteredSubs };
+    });
+
+    // 3. Sync Parts Index Sections (right product grid on /parts-index)
+    if (payload.publishToPartsIndex && targetSidebarCat) {
+      const targetSectionId = getSectionIdForSidebarCategory(targetSidebarCat.id);
+      let nextSections = this.state.partsSections.map((sec) => ({
+        ...sec,
+        items: [...sec.items],
+      }));
+
+      let targetSection = nextSections.find((sec) => sec.id === targetSectionId);
+      if (!targetSection) {
+        targetSection = {
+          id: targetSectionId,
+          title: targetSidebarCat.title,
+          showHeader: true,
+          headerColor: "dark",
+          columns: 5,
+          visible: true,
+          order: nextSections.length,
+          items: [],
+        };
+        const slIndex = nextSections.findIndex((sec) => sec.id === "sec-sl-rails");
+        if (slIndex >= 0) {
+          nextSections.splice(slIndex, 0, targetSection);
+        } else {
+          nextSections.push(targetSection);
+        }
+      }
+
+      // Remove card from other sections if product moved categories
+      for (const sec of nextSections) {
+        if (sec.id !== targetSectionId) {
+          sec.items = sec.items.filter((item) => item.productId !== productId);
+        }
+      }
+
+      const existingCardIdx = targetSection.items.findIndex(
+        (item) => item.productId === productId,
+      );
+      if (existingCardIdx >= 0) {
+        const prevCard = targetSection.items[existingCardIdx];
+        targetSection.items[existingCardIdx] = {
+          ...prevCard,
+          name: displayName,
+          subtitle:
+            payload.partsCardSubtitle !== undefined
+              ? payload.partsCardSubtitle.trim() || undefined
+              : prevCard.subtitle,
+          page: pageLabel || prevCard.page,
+          image: normalizedProduct.imageUrl || prevCard.image,
+          wide:
+            payload.partsCardWide !== undefined
+              ? Boolean(payload.partsCardWide)
+              : prevCard.wide,
+          sidebarCategoryId: targetSidebarCat.id,
+          visible: true,
+        };
+      } else {
+        const maxRowGroup = targetSection.items.reduce(
+          (max, item) =>
+            typeof item.rowGroup === "number" && item.rowGroup > max
+              ? item.rowGroup
+              : max,
+          0,
+        );
+        const newCard: PartCardItem = {
+          id: `pi-${productId}`,
+          productId,
+          name: displayName,
+          subtitle: payload.partsCardSubtitle?.trim() || undefined,
+          page: pageLabel || undefined,
+          image: normalizedProduct.imageUrl || "",
+          wide: Boolean(payload.partsCardWide),
+          rowGroup: targetSection.items.length > 0 ? maxRowGroup : 0,
+          sidebarCategoryId: targetSidebarCat.id,
+          visible: true,
+        };
+        targetSection.items.push(newCard);
+      }
+
+      this.state.partsSections = nextSections.map((sec, idx) => ({
+        ...sec,
+        order: idx,
+      }));
+    } else {
+      this.state.partsSections = this.state.partsSections.map((sec) => ({
+        ...sec,
+        items: sec.items.filter((item) => item.productId !== productId),
+      }));
+    }
+
+    // 4. Sync New Products (/new-products & top dropdown)
+    const existingNewIdx = this.state.newProducts.findIndex(
+      (np) => np.productId === productId,
+    );
+    if (payload.publishAsNewProduct) {
+      const desc =
+        String(payload.newProductDesc || "").trim() ||
+        String(normalizedProduct.descriptionKo || "").trim() ||
+        `${displayNameKo}`;
+      if (existingNewIdx >= 0) {
+        const prev = this.state.newProducts[existingNewIdx];
+        const nextWide =
+          payload.newProductWide !== undefined
+            ? Boolean(payload.newProductWide)
+            : prev.wide;
+        this.state.newProducts[existingNewIdx] = {
+          ...prev,
+          name: displayName,
+          desc,
+          image: normalizedProduct.imageUrl || prev.image,
+          wide: nextWide,
+          showBadge:
+            payload.newProductShowBadge !== undefined
+              ? Boolean(payload.newProductShowBadge)
+              : prev.showBadge,
+          showInNav:
+            payload.newProductShowInNav !== undefined
+              ? Boolean(payload.newProductShowInNav)
+              : prev.showInNav,
+          visible: true,
+        };
+      } else {
+        const wide = Boolean(payload.newProductWide);
+        this.state.newProducts.push({
+          id: `np-${productId}-${Date.now().toString(36)}`,
+          productId,
+          name: displayName,
+          desc,
+          image: normalizedProduct.imageUrl || "",
+          wide,
+          baseScale: wide ? 1.05 : 1.1,
+          hoverScale: wide ? 1.2 : 1.3,
+          showBadge: payload.newProductShowBadge ?? true,
+          visible: true,
+          showInNav: payload.newProductShowInNav ?? true,
+          order: this.state.newProducts.length,
+        });
+      }
+    } else if (existingNewIdx >= 0) {
+      this.state.newProducts = this.state.newProducts
+        .filter((np) => np.productId !== productId)
+        .map((np, idx) => ({ ...np, order: idx }));
+    }
+
+    this.persist();
+    return {
+      product: normalizedProduct,
+      partsSections: this.state.partsSections,
+      sidebarFilters: this.state.sidebarFilters,
+      newProducts: this.getNewProducts(),
+    };
   }
 
   // --- New Products ---

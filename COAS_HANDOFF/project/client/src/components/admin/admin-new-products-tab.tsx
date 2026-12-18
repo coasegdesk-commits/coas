@@ -25,6 +25,7 @@ import {
   Maximize2,
   Loader2,
   ExternalLink,
+  PackagePlus,
 } from "lucide-react";
 
 interface AdminNewProductsTabProps {
@@ -33,6 +34,7 @@ interface AdminNewProductsTabProps {
   mediaList: MediaItem[];
   onSaved: () => void;
   onMediaUploaded: (item: MediaItem) => void;
+  onOpenProductUpload?: () => void;
 }
 
 const emptyItem = (order: number): NewProductItem => ({
@@ -56,6 +58,7 @@ export function AdminNewProductsTab({
   mediaList,
   onSaved,
   onMediaUploaded,
+  onOpenProductUpload,
 }: AdminNewProductsTabProps) {
   const { toast } = useToast();
   const [items, setItems] = useState<NewProductItem[]>(newProducts);
@@ -198,7 +201,7 @@ export function AdminNewProductsTab({
             움직이는 GIF·고화질 이미지 업로드, 2칸 와이드 크기 전환, 배율 조정 및 상단 메뉴 드롭다운 연동을 관리합니다.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <a
             href="/new-products"
             target="_blank"
@@ -208,13 +211,30 @@ export function AdminNewProductsTab({
             신제품 페이지 보기
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
+          {onOpenProductUpload && (
+            <Button
+              type="button"
+              onClick={onOpenProductUpload}
+              disabled={saving}
+              className="bg-[#FF7B00] hover:bg-[#e66f00] text-white font-bold"
+              data-testid="button-new-products-unified-upload"
+            >
+              <PackagePlus className="w-4 h-4 mr-1.5" />
+              제품 업로드 (부품인덱스+신제품)
+            </Button>
+          )}
           <Button
             onClick={openCreate}
             disabled={saving}
-            className="bg-[#FF7B00] hover:bg-[#e66f00] text-white font-bold"
+            variant={onOpenProductUpload ? "outline" : "default"}
+            className={
+              onOpenProductUpload
+                ? "font-semibold"
+                : "bg-[#FF7B00] hover:bg-[#e66f00] text-white font-bold"
+            }
           >
             <Plus className="w-4 h-4 mr-1.5" />
-            신제품 등록
+            신제품 카드만 추가
           </Button>
         </div>
       </div>

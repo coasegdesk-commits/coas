@@ -798,6 +798,50 @@ export async function registerRoutes(
     res.json(saved);
   });
 
+  // Unified Product Upload & Placement Sync (Parts Index category + New Products page)
+  app.post("/api/admin/products/publish", requireAdmin, (req, res) => {
+    const body = req.body || {};
+    const product = body.product;
+    if (!product || !product.id || !String(product.id).trim()) {
+      return res.status(400).json({ error: "제품 고유 ID를 입력해주세요." });
+    }
+    if (
+      !String(product.name || "").trim() &&
+      !String(product.nameKo || "").trim()
+    ) {
+      return res.status(400).json({ error: "제품명을 입력해주세요." });
+    }
+    if (body.publishToPartsIndex && !body.sidebarCategoryId) {
+      return res
+        .status(400)
+        .json({ error: "부품인덱스에 올릴 카테고리를 선택해주세요." });
+    }
+    const result = cmsStore.publishProductWithPlacement({
+      product: {
+        ...product,
+        id: String(product.id).trim(),
+      },
+      publishToPartsIndex: Boolean(body.publishToPartsIndex),
+      sidebarCategoryId: body.sidebarCategoryId
+        ? String(body.sidebarCategoryId)
+        : null,
+      partsCardSubtitle: body.partsCardSubtitle,
+      partsCardWide: Boolean(body.partsCardWide),
+      publishAsNewProduct: Boolean(body.publishAsNewProduct),
+      newProductDesc: body.newProductDesc,
+      newProductWide: Boolean(body.newProductWide),
+      newProductShowBadge:
+        body.newProductShowBadge !== undefined
+          ? Boolean(body.newProductShowBadge)
+          : true,
+      newProductShowInNav:
+        body.newProductShowInNav !== undefined
+          ? Boolean(body.newProductShowInNav)
+          : true,
+    });
+    res.json(result);
+  });
+
   app.delete("/api/admin/products/:id", requireAdmin, (req, res) => {
     res.json({ success: cmsStore.deleteProduct(req.params.id) });
   });

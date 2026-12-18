@@ -3670,10 +3670,10 @@
       "productId": "m-80",
       "name": "M-80",
       "desc": "M-80 슬라이딩 도어 시스템",
-      "image": "/attached_assets/featured_master/featured_m80.png",
+      "image": "/uploads/products/1797558422073-09a4a724-sd-m80상부롤러.webp",
       "wide": false,
-      "baseScale": 1.1,
-      "hoverScale": 1.3,
+      "baseScale": 1.05,
+      "hoverScale": 1.25,
       "showBadge": true,
       "visible": true,
       "showInNav": true,
@@ -3684,10 +3684,10 @@
       "productId": "dp-40-wide",
       "name": "DP-40",
       "desc": "DP-40 댐핑 슬라이딩 도어",
-      "image": "/attached_assets/featured_master/featured_dp40.png",
+      "image": "/uploads/products/1797558959121-2490612b-DP-40_1770327501473.png",
       "wide": false,
-      "baseScale": 1.2,
-      "hoverScale": 1.44,
+      "baseScale": 1.05,
+      "hoverScale": 1.35,
       "showBadge": true,
       "visible": true,
       "showInNav": true,
@@ -4032,13 +4032,33 @@
       ]
     },
     {
+      "id": "sec-shower",
+      "title": "샤워부스",
+      "showHeader": true,
+      "headerColor": "dark",
+      "columns": 5,
+      "visible": true,
+      "order": 1,
+      "items": []
+    },
+    {
+      "id": "sec-cubicle",
+      "title": "큐비클",
+      "showHeader": true,
+      "headerColor": "dark",
+      "columns": 5,
+      "visible": true,
+      "order": 2,
+      "items": []
+    },
+    {
       "id": "sec-sl-rails",
       "title": "SL 레일 시리즈",
       "showHeader": true,
       "headerColor": "dark",
       "columns": 5,
       "visible": true,
-      "order": 1,
+      "order": 3,
       "items": [
         {
           "id": "pi-sl-2831",
@@ -4396,7 +4416,7 @@
       "headerColor": "orange",
       "columns": 4,
       "visible": true,
-      "order": 2,
+      "order": 4,
       "items": [
         {
           "id": "pi-sd-01-fe",
@@ -5081,5 +5101,26 @@
       "orderNumber": "ORD-20261028-010"
     }
   ],
-  "media": []
+  "media": [
+    {
+      "fileName": "1797558959121-2490612b-DP-40_1770327501473.png",
+      "originalName": "DP-40_1770327501473.png",
+      "url": "/uploads/products/1797558959121-2490612b-DP-40_1770327501473.png",
+      "folder": "products",
+      "mimeType": "image/png",
+      "size": 739159,
+      "id": "1cab710a-b531-4759-826f-ef67e83553bd",
+      "createdAt": "2026-12-18T01:55:59.123Z"
+    },
+    {
+      "fileName": "1797558422073-09a4a724-sd-m80상부롤러.webp",
+      "originalName": "sd-m80상부롤러.webp",
+      "url": "/uploads/products/1797558422073-09a4a724-sd-m80상부롤러.webp",
+      "folder": "products",
+      "mimeType": "image/webp",
+      "size": 449476,
+      "id": "f4441846-9518-41b2-8ddb-eb77462b5c92",
+      "createdAt": "2026-12-18T01:47:02.075Z"
+    }
+  ]
 }

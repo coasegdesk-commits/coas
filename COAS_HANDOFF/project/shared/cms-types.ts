@@ -4,6 +4,7 @@ export interface CmsProduct {
   nameKo: string;
   category: string;
   categoryKo: string;
+  sidebarCategoryId?: string | null;
   description: string | null;
   descriptionKo: string | null;
   specifications: string | null;
@@ -38,7 +39,21 @@ export interface PartCardItem {
   image: string;
   wide?: boolean;
   rowGroup?: number;
+  sidebarCategoryId?: string;
   visible: boolean;
+}
+
+export interface PublishProductPayload {
+  product: CmsProduct;
+  publishToPartsIndex: boolean;
+  sidebarCategoryId: string | null;
+  partsCardSubtitle?: string;
+  partsCardWide?: boolean;
+  publishAsNewProduct: boolean;
+  newProductDesc?: string;
+  newProductWide?: boolean;
+  newProductShowBadge?: boolean;
+  newProductShowInNav?: boolean;
 }
 
 export interface PartsSection {

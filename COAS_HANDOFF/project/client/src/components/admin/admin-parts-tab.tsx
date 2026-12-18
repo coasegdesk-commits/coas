@@ -18,10 +18,12 @@ import { ImagePicker } from "./image-picker";
 import type {
   CmsProduct,
   MediaItem,
+  NewProductItem,
   PartCardItem,
   PartsSection,
   SidebarFilterCategory,
 } from "@shared/cms-types";
+import { inferSidebarCategoryIdForProduct } from "@shared/parts-category-map";
 import {
   Plus,
   Pencil,
@@ -41,15 +43,22 @@ import {
   ListFilter,
   Save,
   Maximize2,
+  PackagePlus,
+  Sparkles,
 } from "lucide-react";
 
 interface AdminPartsTabProps {
   partsSections: PartsSection[];
   sidebarFilters: SidebarFilterCategory[];
   products: CmsProduct[];
+  newProducts?: NewProductItem[];
   mediaList: MediaItem[];
   onSaved: () => void;
   onMediaUploaded: (item: MediaItem) => void;
+  onOpenProductUpload?: (
+    product?: CmsProduct | null,
+    defaultCategoryId?: string | null,
+  ) => void;
 }
 
 const createBlankProduct = (id = ""): CmsProduct => ({
@@ -72,9 +81,11 @@ export function AdminPartsTab({
   partsSections,
   sidebarFilters,
   products,
+  newProducts = [],
   mediaList,
   onSaved,
   onMediaUploaded,
+  onOpenProductUpload,
 }: AdminPartsTabProps) {
   const { toast } = useToast();
   const [subTab, setSubTab] = useState<"index" | "products" | "sidebar">("index");
@@ -571,6 +582,18 @@ export function AdminPartsTab({
           <ListFilter className="w-4 h-4" />
           3. 좌측 사이드바 메뉴 편집
         </button>
+
+        {onOpenProductUpload && (
+          <Button
+            type="button"
+            onClick={() => onOpenProductUpload(null, null)}
+            className="ml-auto bg-slate-900 hover:bg-[#FF7B00] text-white font-bold"
+            data-testid="button-parts-tab-unified-upload"
+          >
+            <PackagePlus className="w-4 h-4 mr-1.5" />
+            제품 업로드 (위치·신제품 지정)
+          </Button>
+        )}
       </div>
 
       {/* =========================================================
@@ -921,12 +944,16 @@ export function AdminPartsTab({
               </div>
               <Button
                 type="button"
-                onClick={() =>
-                  setEditingProduct({
-                    product: createBlankProduct(),
-                    isNew: true,
-                  })
-                }
+                onClick={() => {
+                  if (onOpenProductUpload) {
+                    onOpenProductUpload(null, null);
+                  } else {
+                    setEditingProduct({
+                      product: createBlankProduct(),
+                      isNew: true,
+                    });
+                  }
+                }}
                 className="bg-[#FF7B00] hover:bg-[#e66f00] text-white font-bold shrink-0"
               >
                 <Plus className="w-4 h-4 mr-1.5" />
@@ -987,6 +1014,18 @@ export function AdminPartsTab({
                     const dCount = Array.isArray(p.detailImages)
                       ? p.detailImages.length
                       : 0;
+                    const placedCatId = inferSidebarCategoryIdForProduct(
+                      p.id,
+                      sidebarFilters,
+                      partsSections,
+                      p,
+                    );
+                    const placedCat = placedCatId
+                      ? sidebarFilters.find((f) => f.id === placedCatId)
+                      : null;
+                    const isNewProd = newProducts.some(
+                      (np) => np.productId === p.id && np.visible !== false,
+                    );
                     return (
                       <tr key={p.id} className="hover:bg-gray-50/80">
                         <td className="py-2.5 px-4">
@@ -1011,7 +1050,23 @@ export function AdminPartsTab({
                           <p className="text-xs text-gray-500">{p.name}</p>
                         </td>
                         <td className="py-2.5 px-4 text-xs text-gray-600">
-                          {p.categoryKo}
+                          <div>{p.categoryKo}</div>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {placedCat && (
+                              <Badge
+                                variant="secondary"
+                                className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] px-1.5 py-0"
+                              >
+                                인덱스: {placedCat.title}
+                              </Badge>
+                            )}
+                            {isNewProd && (
+                              <Badge className="bg-[#FF7B00] text-white text-[10px] px-1.5 py-0">
+                                <Sparkles className="w-2.5 h-2.5 mr-0.5" />
+                                신제품
+                              </Badge>
+                            )}
+                          </div>
                         </td>
                         <td className="py-2.5 px-4 text-xs font-medium text-[#FF7B00]">
                           {p.pageNumber ? `${p.pageNumber} p` : "-"}
@@ -1041,10 +1096,16 @@ export function AdminPartsTab({
                               size="sm"
                               variant="outline"
                               className="h-8 text-xs"
-                              onClick={() => openProductEditorById(p.id)}
+                              onClick={() => {
+                                if (onOpenProductUpload) {
+                                  onOpenProductUpload(p, placedCatId);
+                                } else {
+                                  openProductEditorById(p.id);
+                                }
+                              }}
                             >
                               <Pencil className="w-3.5 h-3.5 mr-1" />
-                              수정 / 도면업로드
+                              수정 / 노출·도면
                             </Button>
                             <Button
                               type="button"

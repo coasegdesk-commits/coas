@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { Helmet } from "react-helmet-async";
 import { Layout } from "@/components/layout";
 import { Link } from "wouter";
-import { ArrowLeft, Plus, Check } from "lucide-react";
+import { ArrowLeft, Plus, Check, X } from "lucide-react";
 import { trackEvent } from "@/lib/analytics";
 import { SidebarFilters } from "@/components/SidebarFilters";
 import { SearchModal } from "@/components/search-modal";
@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useCmsBootstrap, resolveAssetUrl } from "@/lib/cms";
 import { useOrderDraftSummary } from "@/lib/order-draft";
 import type { PartCardItem, PartsSection } from "@shared/cms-types";
+import { doesPartCardMatchSidebarCategory } from "@shared/parts-category-map";
 
 function PartCard({
   item,
@@ -141,6 +142,11 @@ const BASE_URL = "https://e-coas.replit.app";
 
 export default function PartsIndex() {
   const [searchOpen, setSearchOpen] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.search);
+    return params.get("category");
+  });
   const { cms } = useCmsBootstrap();
   const { toast } = useToast();
   const { itemCount, hasActiveSession, getItemQty, addItem } =
@@ -153,6 +159,33 @@ export default function PartsIndex() {
         .sort((a, b) => a.order - b.order),
     [cms.partsSections],
   );
+
+  const selectedCategory = useMemo(
+    () =>
+      selectedCategoryId
+        ? cms.sidebarFilters.find((f) => f.id === selectedCategoryId) || null
+        : null,
+    [cms.sidebarFilters, selectedCategoryId],
+  );
+
+  const filteredCategoryCards = useMemo(() => {
+    if (!selectedCategory) return [];
+    const seen = new Set<string>();
+    const list: PartCardItem[] = [];
+    for (const sec of visibleSections) {
+      for (const item of sec.items) {
+        if (item.visible === false) continue;
+        if (doesPartCardMatchSidebarCategory(item, sec, selectedCategory)) {
+          const key = item.productId || item.id;
+          if (!seen.has(key)) {
+            seen.add(key);
+            list.push(item);
+          }
+        }
+      }
+    }
+    return list;
+  }, [selectedCategory, visibleSections]);
 
   const handleAddOrderFromCard = (item: PartCardItem) => {
     const res = addItem({
@@ -219,56 +252,81 @@ export default function PartsIndex() {
           </div>
 
           <div className="flex flex-col lg:flex-row gap-8">
-            <SidebarFilters onSearchClick={() => setSearchOpen(true)} />
+            <SidebarFilters
+              onSearchClick={() => setSearchOpen(true)}
+              selectedCategoryId={selectedCategoryId}
+              onSelectCategory={setSelectedCategoryId}
+            />
 
             <div className="flex-1 space-y-16">
-              {visibleSections.map((section) => {
-                const rows = groupSectionRows(section.items);
-                if (rows.length === 0) return null;
-
-                const gridColsClass =
-                  section.columns === 4
-                    ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4"
-                    : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4";
-
-                if (!section.showHeader) {
-                  return (
-                    <div
-                      key={section.id}
-                      id={section.id}
-                      className="space-y-6 scroll-mt-24"
+              {selectedCategory ? (
+                <div className="space-y-6">
+                  <div className="bg-white border border-orange-200 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                    <div className="flex items-center gap-2.5">
+                      <span className="px-2.5 py-1 rounded-md bg-[#FF7B00] text-white text-xs font-bold">
+                        {selectedCategory.title}
+                      </span>
+                      <span className="text-sm font-semibold text-gray-800">
+                        등록된 부품 카드 {filteredCategoryCards.length}종
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategoryId(null)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-gray-600 hover:text-[#FF7B00] bg-gray-100 hover:bg-orange-50 px-3 py-1.5 rounded-lg transition-colors"
                     >
-                      {rows.map((row, rowIdx) => (
-                        <div key={rowIdx} className={gridColsClass}>
-                          {row.map((item) => (
-                            <PartCard
-                              key={item.id}
-                              item={item}
-                              addedQty={getItemQty(item.name, item.subtitle)}
-                              onAddOrder={handleAddOrderFromCard}
-                            />
-                          ))}
-                        </div>
+                      <X className="w-3.5 h-3.5" />
+                      전체 보기
+                    </button>
+                  </div>
+
+                  {filteredCategoryCards.length > 0 ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                      {filteredCategoryCards.map((item) => (
+                        <PartCard
+                          key={item.id}
+                          item={item}
+                          addedQty={getItemQty(item.name, item.subtitle)}
+                          onAddOrder={handleAddOrderFromCard}
+                        />
                       ))}
                     </div>
-                  );
-                }
-
-                return (
-                  <div
-                    key={section.id}
-                    id={section.id}
-                    className="scroll-mt-24"
-                  >
-                    <div
-                      className={`${getHeaderBgClass(
-                        section.headerColor,
-                      )} text-white px-6 py-3 rounded-t-lg`}
-                    >
-                      <h2 className="text-lg font-bold">{section.title}</h2>
+                  ) : (
+                    <div className="bg-white border border-gray-200 rounded-xl p-10 text-center space-y-4">
+                      <p className="text-sm font-medium text-gray-700">
+                        <strong>{selectedCategory.title}</strong> 카테고리에 배치된 부품 카드가 아직 없습니다.
+                      </p>
+                      {selectedCategory.subItems.length > 0 && (
+                        <div className="flex flex-wrap justify-center gap-2 pt-1">
+                          {selectedCategory.subItems.map((sub) => (
+                            <Link key={sub.id} href={sub.href}>
+                              <span className="inline-block px-3 py-1.5 rounded-lg border border-orange-200 bg-orange-50 text-xs font-semibold text-[#FF7B00] hover:bg-[#FF7B00] hover:text-white transition-colors cursor-pointer">
+                                {sub.label} 상세 보기
+                              </span>
+                            </Link>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <div className="bg-white rounded-b-lg p-4 border border-t-0 border-gray-200">
-                      <div className="space-y-4">
+                  )}
+                </div>
+              ) : (
+                visibleSections.map((section) => {
+                  const rows = groupSectionRows(section.items);
+                  if (rows.length === 0) return null;
+
+                  const gridColsClass =
+                    section.columns === 4
+                      ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4"
+                      : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4";
+
+                  if (!section.showHeader) {
+                    return (
+                      <div
+                        key={section.id}
+                        id={section.id}
+                        className="space-y-6 scroll-mt-24"
+                      >
                         {rows.map((row, rowIdx) => (
                           <div key={rowIdx} className={gridColsClass}>
                             {row.map((item) => (
@@ -282,10 +340,42 @@ export default function PartsIndex() {
                           </div>
                         ))}
                       </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={section.id}
+                      id={section.id}
+                      className="scroll-mt-24"
+                    >
+                      <div
+                        className={`${getHeaderBgClass(
+                          section.headerColor,
+                        )} text-white px-6 py-3 rounded-t-lg`}
+                      >
+                        <h2 className="text-lg font-bold">{section.title}</h2>
+                      </div>
+                      <div className="bg-white rounded-b-lg p-4 border border-t-0 border-gray-200">
+                        <div className="space-y-4">
+                          {rows.map((row, rowIdx) => (
+                            <div key={rowIdx} className={gridColsClass}>
+                              {row.map((item) => (
+                                <PartCard
+                                  key={item.id}
+                                  item={item}
+                                  addedQty={getItemQty(item.name, item.subtitle)}
+                                  onAddOrder={handleAddOrderFromCard}
+                                />
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

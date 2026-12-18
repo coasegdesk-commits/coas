@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/start-with-backend.mjs dev",
     "build": "next build",
-    "start": "next start",
+    "start": "node -e \"const fs=require('fs'),p=require('path'),u=require('url');const c=[p.resolve('scripts/start-with-backend.mjs'),'C:/dev/CoasShoppingmall/scripts/start-with-backend.mjs'].find(f=>fs.existsSync(f));if(c){process.argv=[process.execPath,c,'start',...process.argv.slice(1)];import(u.pathToFileURL(c).href);}else{require('child_process').spawn(process.execPath,[p.resolve('node_modules/next/dist/bin/next'),'start',...process.argv.slice(1)],{stdio:'inherit'}).on('exit',x=>process.exit(x??0));}\" --",
     "lint": "eslint"
   },
   "dependencies": {
@@ -14,7 +14,7 @@
     "react-dom": "19.3.0"
   },
   "devDependencies": {
-    "@egdesk/next-api-plugin": "^1.5.163",
+    "@egdesk/next-api-plugin": "^1.5.251",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
