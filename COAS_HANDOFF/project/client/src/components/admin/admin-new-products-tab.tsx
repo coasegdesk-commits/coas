@@ -13,7 +13,14 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { adminFetch, resolveAssetUrl } from "@/lib/cms";
 import { ImagePicker } from "./image-picker";
-import type { CmsProduct, MediaItem, NewProductItem } from "@shared/cms-types";
+import type {
+  CmsProduct,
+  MediaItem,
+  NewProductItem,
+  PartsSection,
+  SidebarFilterCategory,
+} from "@shared/cms-types";
+import { inferSidebarCategoryIdForProduct } from "@shared/parts-category-map";
 import {
   Plus,
   Pencil,
@@ -26,11 +33,15 @@ import {
   Loader2,
   ExternalLink,
   PackagePlus,
+  Layers,
+  Check,
 } from "lucide-react";
 
 interface AdminNewProductsTabProps {
   newProducts: NewProductItem[];
   products: CmsProduct[];
+  sidebarFilters?: SidebarFilterCategory[];
+  partsSections?: PartsSection[];
   mediaList: MediaItem[];
   onSaved: () => void;
   onMediaUploaded: (item: MediaItem) => void;
@@ -55,6 +66,8 @@ const emptyItem = (order: number): NewProductItem => ({
 export function AdminNewProductsTab({
   newProducts,
   products,
+  sidebarFilters = [],
+  partsSections = [],
   mediaList,
   onSaved,
   onMediaUploaded,
@@ -65,6 +78,8 @@ export function AdminNewProductsTab({
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<NewProductItem | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [linkPartsIndex, setLinkPartsIndex] = useState(false);
+  const [selectedSidebarCatId, setSelectedSidebarCatId] = useState<string>("");
 
   useEffect(() => {
     setItems([...newProducts].sort((a, b) => a.order - b.order));
@@ -98,11 +113,22 @@ export function AdminNewProductsTab({
   const openCreate = () => {
     setIsNew(true);
     setEditing(emptyItem(items.length));
+    setLinkPartsIndex(false);
+    setSelectedSidebarCatId(sidebarFilters[0]?.id || "");
   };
 
   const openEdit = (item: NewProductItem) => {
     setIsNew(false);
     setEditing({ ...item });
+    const matchedProd = products.find((p) => p.id === item.productId);
+    const inferred = inferSidebarCategoryIdForProduct(
+      item.productId,
+      sidebarFilters,
+      partsSections,
+      matchedProd,
+    );
+    setLinkPartsIndex(Boolean(inferred));
+    setSelectedSidebarCatId(inferred || sidebarFilters[0]?.id || "");
   };
 
   const handleSaveModal = async () => {
@@ -163,6 +189,50 @@ export function AdminNewProductsTab({
       nextList,
       isNew ? "신제품이 등록되었습니다." : "신제품 정보가 수정되었습니다.",
     );
+
+    // Sync parts-index category placement if sidebarFilters are available
+    if (sidebarFilters.length > 0 && (!linkPartsIndex || selectedSidebarCatId)) {
+      const existingProd = products.find((p) => p.id === cleanSlug);
+      const selectedCat = sidebarFilters.find((f) => f.id === selectedSidebarCatId);
+      try {
+        await adminFetch("/api/admin/products/publish", {
+          method: "POST",
+          body: JSON.stringify({
+            product: existingProd
+              ? {
+                  ...existingProd,
+                  name: finalItem.name,
+                  imageUrl: existingProd.imageUrl || finalItem.image,
+                }
+              : {
+                  id: cleanSlug,
+                  name: finalItem.name,
+                  nameKo: finalItem.name,
+                  category: selectedCat?.title || "New Hardware",
+                  categoryKo: selectedCat?.title || "신제품 하드웨어",
+                  description: null,
+                  descriptionKo: finalItem.desc || `${finalItem.name} 신제품`,
+                  specifications: null,
+                  weightCapacity: null,
+                  pageNumber: null,
+                  imageUrl: finalItem.image,
+                  detailImages: [],
+                  searchText: null,
+                },
+            publishToPartsIndex: linkPartsIndex,
+            sidebarCategoryId: linkPartsIndex ? selectedSidebarCatId : null,
+            publishAsNewProduct: true,
+            newProductDesc: finalItem.desc,
+            newProductWide: finalItem.wide,
+            newProductShowBadge: finalItem.showBadge,
+            newProductShowInNav: finalItem.showInNav,
+          }),
+        });
+        onSaved();
+      } catch {
+        // non-blocking
+      }
+    }
   };
 
   const handleDelete = async (item: NewProductItem) => {
@@ -619,6 +689,53 @@ export function AdminNewProductsTab({
                     }
                   />
                 </label>
+
+                {sidebarFilters.length > 0 && (
+                  <div className="p-3.5 rounded-lg border-2 border-orange-200 bg-orange-50/40 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                          <Layers className="w-4 h-4 text-[#FF7B00]" />
+                          부품인덱스(/parts-index) 연결 위치
+                        </p>
+                        <p className="text-xs text-gray-500">
+                          선택한 좌측 카테고리 메뉴와 부품인덱스 목록에 함께 연결됩니다.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={linkPartsIndex}
+                        onCheckedChange={setLinkPartsIndex}
+                        data-testid="switch-new-product-link-parts-index"
+                      />
+                    </div>
+
+                    {linkPartsIndex && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
+                        {sidebarFilters.map((cat) => {
+                          const selected = selectedSidebarCatId === cat.id;
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => setSelectedSidebarCatId(cat.id)}
+                              data-testid={`select-new-product-parts-cat-${cat.id}`}
+                              className={`flex items-center justify-between px-2.5 py-1.5 rounded-md border text-xs font-semibold transition-all cursor-pointer ${
+                                selected
+                                  ? "bg-[#FF7B00] text-white border-[#FF7B00] shadow-xs"
+                                  : "bg-white text-gray-700 border-gray-200 hover:border-[#FF7B00] hover:bg-orange-50"
+                              }`}
+                            >
+                              <span className="truncate">{cat.title}</span>
+                              {selected && (
+                                <Check className="w-3 h-3 shrink-0 ml-1" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}

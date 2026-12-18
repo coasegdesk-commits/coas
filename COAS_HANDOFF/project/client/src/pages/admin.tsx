@@ -969,6 +969,8 @@ export default function AdminPage() {
             <AdminNewProductsTab
               newProducts={data.newProducts}
               products={data.products}
+              sidebarFilters={data.sidebarFilters}
+              partsSections={data.partsSections}
               mediaList={data.media}
               onSaved={loadOverview}
               onMediaUploaded={handleMediaUploaded}
