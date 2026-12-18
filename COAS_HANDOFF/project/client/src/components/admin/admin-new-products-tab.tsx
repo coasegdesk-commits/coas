@@ -1,4 +1,4 @@
-import { useState, useEffect, type CSSProperties } from "react";
+import { useState, useEffect, useRef, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { adminFetch, resolveAssetUrl } from "@/lib/cms";
+import { adminFetch, resolveAssetUrl, uploadAdminFile } from "@/lib/cms";
 import { ImagePicker } from "./image-picker";
 import type {
   CmsProduct,
@@ -35,7 +35,18 @@ import {
   PackagePlus,
   Layers,
   Check,
+  Upload,
+  X,
+  ImagePlus,
 } from "lucide-react";
+
+interface BatchQueueItem {
+  uid: string;
+  item: NewProductItem;
+  linkPartsIndex: boolean;
+  sidebarCategoryId: string;
+  saved: boolean;
+}
 
 interface AdminNewProductsTabProps {
   newProducts: NewProductItem[];
@@ -80,6 +91,10 @@ export function AdminNewProductsTab({
   const [isNew, setIsNew] = useState(false);
   const [linkPartsIndex, setLinkPartsIndex] = useState(false);
   const [selectedSidebarCatId, setSelectedSidebarCatId] = useState<string>("");
+  const [batchQueue, setBatchQueue] = useState<BatchQueueItem[]>([]);
+  const [activeBatchUid, setActiveBatchUid] = useState<string | null>(null);
+  const [uploadingBatch, setUploadingBatch] = useState(false);
+  const batchFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setItems([...newProducts].sort((a, b) => a.order - b.order));
@@ -112,13 +127,28 @@ export function AdminNewProductsTab({
 
   const openCreate = () => {
     setIsNew(true);
-    setEditing(emptyItem(items.length));
+    const first = emptyItem(items.length);
+    const defaultCatId = sidebarFilters[0]?.id || "";
+    const uid = `bq-${Date.now()}`;
+    setBatchQueue([
+      {
+        uid,
+        item: first,
+        linkPartsIndex: false,
+        sidebarCategoryId: defaultCatId,
+        saved: false,
+      },
+    ]);
+    setActiveBatchUid(uid);
+    setEditing(first);
     setLinkPartsIndex(false);
-    setSelectedSidebarCatId(sidebarFilters[0]?.id || "");
+    setSelectedSidebarCatId(defaultCatId);
   };
 
   const openEdit = (item: NewProductItem) => {
     setIsNew(false);
+    setBatchQueue([]);
+    setActiveBatchUid(null);
     setEditing({ ...item });
     const matchedProd = products.find((p) => p.id === item.productId);
     const inferred = inferSidebarCategoryIdForProduct(
@@ -131,7 +161,139 @@ export function AdminNewProductsTab({
     setSelectedSidebarCatId(inferred || sidebarFilters[0]?.id || "");
   };
 
-  const handleSaveModal = async () => {
+  const syncCurrentToQueue = (
+    nextItem: NewProductItem | null = editing,
+    nextLink = linkPartsIndex,
+    nextCatId = selectedSidebarCatId,
+  ) => {
+    if (!isNew || !activeBatchUid || !nextItem) return;
+    setBatchQueue((prev) =>
+      prev.map((q) =>
+        q.uid === activeBatchUid
+          ? {
+              ...q,
+              item: nextItem,
+              linkPartsIndex: nextLink,
+              sidebarCategoryId: nextCatId,
+            }
+          : q,
+      ),
+    );
+  };
+
+  const selectBatchItem = (targetUid: string) => {
+    syncCurrentToQueue();
+    const target = batchQueue.find((q) => q.uid === targetUid);
+    if (!target) return;
+    setActiveBatchUid(target.uid);
+    setEditing({ ...target.item });
+    setLinkPartsIndex(target.linkPartsIndex);
+    setSelectedSidebarCatId(target.sidebarCategoryId);
+  };
+
+  const handleBatchFilesUpload = async (files: FileList | File[]) => {
+    const fileArr = Array.from(files || []).filter((f) =>
+      f.type.startsWith("image/"),
+    );
+    if (fileArr.length === 0) return;
+
+    setUploadingBatch(true);
+    try {
+      const uploadedEntries: BatchQueueItem[] = [];
+      const defaultCatId = sidebarFilters[0]?.id || "";
+      for (let idx = 0; idx < fileArr.length; idx++) {
+        const file = fileArr[idx];
+        const res = await uploadAdminFile(file, "products");
+        onMediaUploaded(res.media);
+        const baseName = file.name.replace(/\.[^/.]+$/, "");
+        const slug =
+          baseName
+            .toLowerCase()
+            .replace(/[^a-z0-9가-힣-]+/g, "-")
+            .replace(/^-|-$/g, "") || `prod-${Date.now()}-${idx}`;
+        const newIt = {
+          ...emptyItem(items.length + batchQueue.length + idx),
+          id: `np-${Date.now()}-${idx}`,
+          name: baseName,
+          productId: slug,
+          image: res.url,
+        };
+        uploadedEntries.push({
+          uid: `bq-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          item: newIt,
+          linkPartsIndex: false,
+          sidebarCategoryId: defaultCatId,
+          saved: false,
+        });
+      }
+
+      // If the only existing queue item is an untouched blank item, replace it
+      const isSingleBlank =
+        batchQueue.length === 1 &&
+        !batchQueue[0].item.image &&
+        !batchQueue[0].item.name &&
+        !batchQueue[0].saved;
+
+      const nextQueue = isSingleBlank
+        ? uploadedEntries
+        : [...batchQueue, ...uploadedEntries];
+
+      setBatchQueue(nextQueue);
+      const firstSelect = isSingleBlank ? uploadedEntries[0] : uploadedEntries[0];
+      if (firstSelect) {
+        setActiveBatchUid(firstSelect.uid);
+        setEditing({ ...firstSelect.item });
+        setLinkPartsIndex(firstSelect.linkPartsIndex);
+        setSelectedSidebarCatId(firstSelect.sidebarCategoryId);
+      }
+
+      toast({
+        title: `이미지 ${uploadedEntries.length}장이 대기열에 추가되었습니다.`,
+        description: "좌측 목록에서 1개씩 선택해 상세 설정을 진행하세요.",
+      });
+    } catch (err: any) {
+      toast({
+        title: "일괄 이미지 업로드 실패",
+        description: err.message,
+        variant: "destructive",
+      });
+    } finally {
+      setUploadingBatch(false);
+    }
+  };
+
+  const handleRemoveBatchItem = (uid: string) => {
+    const remaining = batchQueue.filter((q) => q.uid !== uid);
+    if (remaining.length === 0) {
+      const first = emptyItem(items.length);
+      const newUid = `bq-${Date.now()}`;
+      const defaultCatId = sidebarFilters[0]?.id || "";
+      setBatchQueue([
+        {
+          uid: newUid,
+          item: first,
+          linkPartsIndex: false,
+          sidebarCategoryId: defaultCatId,
+          saved: false,
+        },
+      ]);
+      setActiveBatchUid(newUid);
+      setEditing(first);
+      setLinkPartsIndex(false);
+      setSelectedSidebarCatId(defaultCatId);
+      return;
+    }
+    setBatchQueue(remaining);
+    if (activeBatchUid === uid) {
+      const next = remaining[0];
+      setActiveBatchUid(next.uid);
+      setEditing({ ...next.item });
+      setLinkPartsIndex(next.linkPartsIndex);
+      setSelectedSidebarCatId(next.sidebarCategoryId);
+    }
+  };
+
+  const handleSaveModal = async (advanceToNext = false) => {
     if (!editing) return;
     if (!editing.name.trim()) {
       toast({ title: "표시 제품명을 입력해주세요.", variant: "destructive" });
@@ -180,14 +342,14 @@ export function AdminNewProductsTab({
       }
     }
 
-    const nextList = isNew
-      ? [...items, finalItem]
-      : items.map((i) => (i.id === finalItem.id ? finalItem : i));
+    const existingInItems = items.some((i) => i.id === finalItem.id);
+    const nextList = existingInItems
+      ? items.map((i) => (i.id === finalItem.id ? finalItem : i))
+      : [...items, finalItem];
 
-    setEditing(null);
     await persistList(
       nextList,
-      isNew ? "신제품이 등록되었습니다." : "신제품 정보가 수정되었습니다.",
+      existingInItems ? "신제품 정보가 수정되었습니다." : "신제품이 등록되었습니다.",
     );
 
     // Sync parts-index category placement if sidebarFilters are available
@@ -233,6 +395,34 @@ export function AdminNewProductsTab({
         // non-blocking
       }
     }
+
+    if (isNew && advanceToNext && batchQueue.length > 1) {
+      const updatedQueue = batchQueue.map((q) =>
+        q.uid === activeBatchUid
+          ? {
+              ...q,
+              item: finalItem,
+              linkPartsIndex,
+              sidebarCategoryId: selectedSidebarCatId,
+              saved: true,
+            }
+          : q,
+      );
+      setBatchQueue(updatedQueue);
+      const currentIndex = updatedQueue.findIndex((q) => q.uid === activeBatchUid);
+      const nextUnsaved =
+        updatedQueue.slice(currentIndex + 1).find((q) => !q.saved) ||
+        updatedQueue.find((q) => !q.saved);
+      if (nextUnsaved) {
+        setActiveBatchUid(nextUnsaved.uid);
+        setEditing({ ...nextUnsaved.item });
+        setLinkPartsIndex(nextUnsaved.linkPartsIndex);
+        setSelectedSidebarCatId(nextUnsaved.sidebarCategoryId);
+        return;
+      }
+    }
+
+    setEditing(null);
   };
 
   const handleDelete = async (item: NewProductItem) => {
@@ -454,17 +644,26 @@ export function AdminNewProductsTab({
         ))}
       </div>
 
-      {/* Create / Edit Modal */}
+      {/* Create / Edit Wide Studio Modal */}
       <Dialog open={Boolean(editing)} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {isNew ? "신제품 등록" : `신제품 수정 — ${editing?.name}`}
+        <DialogContent className="w-[96vw] max-w-[1600px] h-[92vh] flex flex-col p-0 overflow-hidden gap-0">
+          <DialogHeader className="px-6 py-4 border-b border-gray-200 bg-white shrink-0">
+            <DialogTitle className="flex items-center justify-between pr-8">
+              <span className="text-lg font-bold text-gray-900">
+                {isNew
+                  ? `신제품 일괄 등록 스튜디오 (${batchQueue.length}개 대기열)`
+                  : `신제품 수정 — ${editing?.name}`}
+              </span>
+              {isNew && (
+                <span className="text-xs font-normal text-gray-500 hidden sm:inline">
+                  좌측에서 여러 이미지를 먼저 올리고, 1개씩 선택해 설정한 뒤 저장하세요.
+                </span>
+              )}
             </DialogTitle>
           </DialogHeader>
 
           {editing && (
-            <div className="space-y-5 py-2">
+            <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-gray-50/50">
               <datalist id="admin-np-products">
                 {products.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -472,6 +671,118 @@ export function AdminNewProductsTab({
                   </option>
                 ))}
               </datalist>
+
+              {/* LEFT COLUMN: Batch Multi-Image Upload Queue (in Create mode) */}
+              {isNew && (
+                <div className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-gray-200 bg-white flex flex-col min-h-[180px] lg:min-h-0">
+                  <div className="p-3.5 border-b border-gray-100 space-y-2">
+                    <input
+                      ref={batchFileInputRef}
+                      type="file"
+                      accept="image/*,.gif,.webp"
+                      multiple
+                      onChange={(e) => {
+                        if (e.target.files) handleBatchFilesUpload(e.target.files);
+                        e.target.value = "";
+                      }}
+                      className="hidden"
+                    />
+                    <div
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (e.dataTransfer.files?.length) {
+                          handleBatchFilesUpload(e.dataTransfer.files);
+                        }
+                      }}
+                      onClick={() => batchFileInputRef.current?.click()}
+                      className="border-2 border-dashed border-orange-300 hover:border-[#FF7B00] bg-orange-50/50 hover:bg-orange-50 rounded-xl p-3 text-center cursor-pointer transition-colors"
+                    >
+                      {uploadingBatch ? (
+                        <div className="flex items-center justify-center gap-2 py-2 text-xs font-semibold text-[#FF7B00]">
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          이미지 업로드 중...
+                        </div>
+                      ) : (
+                        <>
+                          <Upload className="w-5 h-5 text-[#FF7B00] mx-auto mb-1" />
+                          <p className="text-xs font-bold text-gray-800">
+                            여러 이미지 한 번에 올리기
+                          </p>
+                          <p className="text-[11px] text-gray-500 mt-0.5">
+                            클릭 또는 드래그 (GIF/PNG/JPG 다중 선택)
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+                    {batchQueue.map((q, idx) => {
+                      const isActive = q.uid === activeBatchUid;
+                      return (
+                        <div
+                          key={q.uid}
+                          onClick={() => selectBatchItem(q.uid)}
+                          className={`group flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition-all ${
+                            isActive
+                              ? "border-[#FF7B00] bg-orange-50/80 ring-1 ring-[#FF7B00]/40"
+                              : "border-gray-200 bg-white hover:border-gray-300"
+                          }`}
+                        >
+                          <div className="w-12 h-12 rounded bg-[#EAEAEA] border border-gray-200 overflow-hidden shrink-0 flex items-center justify-center">
+                            {q.item.image ? (
+                              <img
+                                src={resolveAssetUrl(q.item.image)}
+                                alt={q.item.name || `항목 ${idx + 1}`}
+                                className="w-full h-full object-contain"
+                              />
+                            ) : (
+                              <ImagePlus className="w-4 h-4 text-gray-400" />
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-bold text-gray-900 truncate">
+                              {q.item.name || `제품 #${idx + 1} (이름 미입력)`}
+                            </p>
+                            <div className="flex items-center gap-1 mt-1">
+                              {q.saved ? (
+                                <Badge className="bg-emerald-600 text-white text-[10px] px-1.5 py-0">
+                                  저장됨 ✓
+                                </Badge>
+                              ) : isActive ? (
+                                <Badge className="bg-[#FF7B00] text-white text-[10px] px-1.5 py-0">
+                                  설정중
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[10px] px-1.5 py-0 text-gray-500">
+                                  대기
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                          {batchQueue.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveBatchItem(q.uid);
+                              }}
+                              className="p-1 text-gray-400 hover:text-red-500 opacity-60 group-hover:opacity-100"
+                              title="대기열에서 제거"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* CENTER COLUMN: Product Configuration Form */}
+              <div className="flex-1 min-w-0 overflow-y-auto p-5 lg:p-6 space-y-5 bg-white">
 
               <ImagePicker
                 label="신제품 대표 이미지 (움직이는 GIF / PNG / JPG 지원)"
@@ -737,25 +1048,110 @@ export function AdminNewProductsTab({
                   </div>
                 )}
               </div>
+
+              {/* RIGHT COLUMN: Live Interactive Card Preview */}
+              <div className="w-full lg:w-80 shrink-0 border-t lg:border-t-0 lg:border-l border-gray-200 bg-gray-50 p-5 flex flex-col justify-between">
+                <div className="space-y-3">
+                  <p className="text-xs font-bold text-gray-700 flex items-center justify-between">
+                    <span>실제 카드 미리보기</span>
+                    <span className="text-[11px] font-normal text-gray-500">
+                      마우스를 올려보세요
+                    </span>
+                  </p>
+                  <div className="group bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
+                    <div
+                      className={`${
+                        editing.wide ? "aspect-[16/9]" : "aspect-[4/3]"
+                      } bg-[#EAEAEA] relative overflow-hidden flex items-center justify-center`}
+                    >
+                      {editing.image ? (
+                        <img
+                          src={resolveAssetUrl(editing.image)}
+                          alt="preview"
+                          style={
+                            {
+                              "--np-base": editing.baseScale,
+                              "--np-hover": editing.hoverScale,
+                            } as CSSProperties
+                          }
+                          className="w-full h-full object-contain transition-transform duration-300 [transform:scale(var(--np-base))] group-hover:[transform:scale(var(--np-hover))]"
+                        />
+                      ) : (
+                        <span className="text-xs text-gray-400">
+                          이미지 없음
+                        </span>
+                      )}
+                      {editing.showBadge && (
+                        <Badge className="absolute top-2.5 left-2.5 bg-[#FF7B00] text-white text-[10px]">
+                          NEW
+                        </Badge>
+                      )}
+                      {editing.wide && (
+                        <Badge className="absolute top-2.5 right-2.5 bg-slate-800 text-white text-[10px]">
+                          2칸 와이드
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="p-3.5 text-center border-t border-gray-100 bg-white">
+                      <h4 className="font-bold text-sm text-gray-900">
+                        {editing.name || "제품명 미리보기"}
+                      </h4>
+                      <p className="text-xs text-gray-500 mt-1 line-clamp-2">
+                        {editing.desc || "한 줄 설명이 여기에 표시됩니다."}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {linkPartsIndex && selectedSidebarCatId && (
+                  <div className="mt-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                    <p className="font-bold flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5" />
+                      부품인덱스 연동됨
+                    </p>
+                    <p className="mt-0.5">
+                      카테고리:{" "}
+                      <strong>
+                        {
+                          sidebarFilters.find((f) => f.id === selectedSidebarCatId)
+                            ?.title
+                        }
+                      </strong>
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
+          </div>
           )}
 
-          <DialogFooter className="gap-2">
+          <DialogFooter className="px-6 py-3.5 border-t border-gray-200 bg-white shrink-0 gap-2">
             <Button
               type="button"
               variant="outline"
               onClick={() => setEditing(null)}
             >
-              취소
+              {isNew && batchQueue.some((q) => q.saved) ? "완료 (창 닫기)" : "취소"}
             </Button>
+            {isNew && batchQueue.length > 1 && (
+              <Button
+                type="button"
+                onClick={() => handleSaveModal(true)}
+                disabled={saving}
+                className="bg-slate-900 hover:bg-slate-800 text-white font-bold"
+              >
+                {saving && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                현재 항목 저장 후 다음 →
+              </Button>
+            )}
             <Button
               type="button"
-              onClick={handleSaveModal}
+              onClick={() => handleSaveModal(false)}
               disabled={saving}
               className="bg-[#FF7B00] hover:bg-[#e66f00] text-white font-bold"
             >
               {saving && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-              {isNew ? "신제품 등록 완료" : "수정사항 저장"}
+              {isNew ? "저장하고 닫기" : "수정사항 저장"}
             </Button>
           </DialogFooter>
         </DialogContent>
