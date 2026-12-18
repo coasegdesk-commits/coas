@@ -48,6 +48,43 @@ interface BatchQueueItem {
   saved: boolean;
 }
 
+const BATCH_DRAFT_STORAGE_KEY = "coas_admin_np_batch_draft_v1";
+
+function loadBatchDraftFromStorage(): BatchQueueItem[] {
+  try {
+    const raw = localStorage.getItem(BATCH_DRAFT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (q: any) =>
+        q &&
+        !q.saved &&
+        q.item &&
+        (Boolean(q.item.image) || Boolean(q.item.name) || Boolean(q.item.desc)),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveBatchDraftToStorage(queue: BatchQueueItem[]) {
+  try {
+    const pending = queue.filter(
+      (q) =>
+        !q.saved &&
+        (Boolean(q.item.image) || Boolean(q.item.name) || Boolean(q.item.desc)),
+    );
+    if (pending.length === 0) {
+      localStorage.removeItem(BATCH_DRAFT_STORAGE_KEY);
+    } else {
+      localStorage.setItem(BATCH_DRAFT_STORAGE_KEY, JSON.stringify(pending));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 interface AdminNewProductsTabProps {
   newProducts: NewProductItem[];
   products: CmsProduct[];
@@ -94,7 +131,19 @@ export function AdminNewProductsTab({
   const [batchQueue, setBatchQueue] = useState<BatchQueueItem[]>([]);
   const [activeBatchUid, setActiveBatchUid] = useState<string | null>(null);
   const [uploadingBatch, setUploadingBatch] = useState(false);
+  const [pendingDraftCount, setPendingDraftCount] = useState<number>(() =>
+    loadBatchDraftFromStorage().length,
+  );
   const batchFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Persist unsaved batch queue to localStorage whenever it changes
+  useEffect(() => {
+    if (!isNew) return;
+    if (batchQueue.length > 0) {
+      saveBatchDraftToStorage(batchQueue);
+      setPendingDraftCount(loadBatchDraftFromStorage().length);
+    }
+  }, [batchQueue, isNew]);
 
   useEffect(() => {
     setItems([...newProducts].sort((a, b) => a.order - b.order));
@@ -127,6 +176,17 @@ export function AdminNewProductsTab({
 
   const openCreate = () => {
     setIsNew(true);
+    const savedDraft = loadBatchDraftFromStorage();
+    if (savedDraft.length > 0) {
+      setBatchQueue(savedDraft);
+      const first = savedDraft[0];
+      setActiveBatchUid(first.uid);
+      setEditing({ ...first.item });
+      setLinkPartsIndex(first.linkPartsIndex);
+      setSelectedSidebarCatId(first.sidebarCategoryId);
+      return;
+    }
+
     const first = emptyItem(items.length);
     const defaultCatId = sidebarFilters[0]?.id || "";
     const uid = `bq-${Date.now()}`;
@@ -143,6 +203,32 @@ export function AdminNewProductsTab({
     setEditing(first);
     setLinkPartsIndex(false);
     setSelectedSidebarCatId(defaultCatId);
+  };
+
+  const clearBatchDraft = () => {
+    try {
+      localStorage.removeItem(BATCH_DRAFT_STORAGE_KEY);
+    } catch {}
+    setPendingDraftCount(0);
+    if (isNew && editing) {
+      const first = emptyItem(items.length);
+      const defaultCatId = sidebarFilters[0]?.id || "";
+      const uid = `bq-${Date.now()}`;
+      setBatchQueue([
+        {
+          uid,
+          item: first,
+          linkPartsIndex: false,
+          sidebarCategoryId: defaultCatId,
+          saved: false,
+        },
+      ]);
+      setActiveBatchUid(uid);
+      setEditing(first);
+      setLinkPartsIndex(false);
+      setSelectedSidebarCatId(defaultCatId);
+    }
+    toast({ title: "임시저장된 대기열을 비웠습니다." });
   };
 
   const openEdit = (item: NewProductItem) => {
@@ -396,7 +482,7 @@ export function AdminNewProductsTab({
       }
     }
 
-    if (isNew && advanceToNext && batchQueue.length > 1) {
+    if (isNew && batchQueue.length > 0) {
       const updatedQueue = batchQueue.map((q) =>
         q.uid === activeBatchUid
           ? {
@@ -409,16 +495,21 @@ export function AdminNewProductsTab({
           : q,
       );
       setBatchQueue(updatedQueue);
-      const currentIndex = updatedQueue.findIndex((q) => q.uid === activeBatchUid);
-      const nextUnsaved =
-        updatedQueue.slice(currentIndex + 1).find((q) => !q.saved) ||
-        updatedQueue.find((q) => !q.saved);
-      if (nextUnsaved) {
-        setActiveBatchUid(nextUnsaved.uid);
-        setEditing({ ...nextUnsaved.item });
-        setLinkPartsIndex(nextUnsaved.linkPartsIndex);
-        setSelectedSidebarCatId(nextUnsaved.sidebarCategoryId);
-        return;
+      saveBatchDraftToStorage(updatedQueue);
+      setPendingDraftCount(loadBatchDraftFromStorage().length);
+
+      if (advanceToNext && batchQueue.length > 1) {
+        const currentIndex = updatedQueue.findIndex((q) => q.uid === activeBatchUid);
+        const nextUnsaved =
+          updatedQueue.slice(currentIndex + 1).find((q) => !q.saved) ||
+          updatedQueue.find((q) => !q.saved);
+        if (nextUnsaved) {
+          setActiveBatchUid(nextUnsaved.uid);
+          setEditing({ ...nextUnsaved.item });
+          setLinkPartsIndex(nextUnsaved.linkPartsIndex);
+          setSelectedSidebarCatId(nextUnsaved.sidebarCategoryId);
+          return;
+        }
       }
     }
 
@@ -494,8 +585,22 @@ export function AdminNewProductsTab({
             }
           >
             <Plus className="w-4 h-4 mr-1.5" />
-            신제품 카드만 추가
+            {pendingDraftCount > 0
+              ? `신제품 이어서 등록 (${pendingDraftCount}개 대기중)`
+              : "신제품 카드만 추가"}
           </Button>
+          {pendingDraftCount > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={clearBatchDraft}
+              className="text-xs text-gray-500 hover:text-red-600"
+              title="임시저장된 대기 이미지 비우기"
+            >
+              대기열 비우기
+            </Button>
+          )}
         </div>
       </div>
 
